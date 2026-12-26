@@ -5,50 +5,93 @@ const app = express();
 
 app.use(cors());
 
-app.get('/get-lista', async (req, res) => {
-    const targetUrl = req.query.url || 'https://saimo-tv.com.br/home';
-    
+async function scrapeSaimoGeneric(urlPath) {
     let browser;
     try {
-        // Lança o navegador usando o caminho do Chromium instalado via Dockerfile
         browser = await puppeteer.launch({
             executablePath: '/usr/bin/chromium', 
-            args: [
-                '--no-sandbox', 
-                '--disable-setuid-sandbox', 
-                '--disable-dev-shm-usage',
-                '--disable-gpu'
-            ],
+            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
             headless: "new"
         });
-        
+
         const page = await browser.newPage();
-        
-        // Disfarça o navegador para evitar bloqueios de bot
         await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
-        
-        // Acessa a URL e espera a página carregar completamente (incluindo a descriptografia do JS)
-        await page.goto(targetUrl, { 
-            waitUntil: 'networkidle2', 
-            timeout: 60000 
-        });
-        
-        // Extrai o texto final da página que já foi processado pelo site
-        const content = await page.evaluate(() => {
-            return document.body.innerText;
+
+        const capturedFragments = new Set();
+
+        // Captura os links de fragmentos (.pages.dev/c/...) enquanto o site carrega
+        page.on('request', request => {
+            const url = request.url();
+            if (url.includes('mix-canais.pages.dev/c/') || url.includes('mix-filmes.pages.dev/c/')) {
+                capturedFragments.add(url);
+            }
         });
 
-        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-        res.send(content);
-    } catch (error) {
-        console.error("Erro detalhado:", error);
-        res.status(500).send('Erro ao capturar sinal: ' + error.message);
+        // Entra na página (TV ou Filmes)
+        await page.goto(`https://saimo-tv.com.br/${urlPath}`, { waitUntil: 'networkidle2', timeout: 60000 });
+
+        // Rola a página para forçar o carregamento de todos os fragmentos
+        await page.evaluate(async () => {
+            await new Promise((resolve) => {
+                let totalHeight = 0;
+                let distance = 200;
+                let timer = setInterval(() => {
+                    let scrollHeight = document.body.scrollHeight;
+                    window.scrollBy(0, distance);
+                    totalHeight += distance;
+                    if (totalHeight >= scrollHeight) {
+                        clearInterval(timer);
+                        resolve();
+                    }
+                }, 100);
+            });
+        });
+
+        await new Promise(r => setTimeout(r, 3000));
+
+        // Baixa cada fragmento e monta a lista final
+        let fullList = "";
+        for (let fragmentUrl of capturedFragments) {
+            try {
+                const response = await page.goto(fragmentUrl);
+                const text = await response.text();
+                fullList += text + "\n";
+            } catch (e) {
+                console.error(`Erro no fragmento: ${fragmentUrl}`);
+            }
+        }
+
+        return fullList || "Nenhum dado capturado.";
+
+    } catch (e) {
+        console.error("Erro no Scraper:", e.message);
+        throw e;
     } finally {
         if (browser) await browser.close();
     }
+}
+
+app.get('/get-lista', async (req, res) => {
+    try {
+        const data = await scrapeSaimoGeneric('tv');
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.send(data);
+    } catch (error) {
+        res.status(500).send(`Erro Crítico: ${error.message}`);
+    }
 });
 
-const PORT = process.env.PORT || 3000;
+app.get('/get-filmes', async (req, res) => {
+    try {
+        const data = await scrapeSaimoGeneric('filmes');
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.send(data);
+    } catch (error) {
+        res.status(500).send(`Erro Crítico: ${error.message}`);
+    }
+});
+
+const PORT = process.env.PORT || 10000;
 app.listen(PORT, () => {
-    console.log(`Espião Saimo rodando na porta ${PORT} com Chromium nativo...`);
+    console.log(`Espião Saimo v3 (TV & Filmes) rodando na porta ${PORT}...`);
 });
