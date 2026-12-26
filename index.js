@@ -10,27 +10,38 @@ app.get('/get-lista', async (req, res) => {
     
     let browser;
     try {
-        // Abre o navegador invisível com configurações de bypass
+        // Lança o navegador usando o caminho do Chromium instalado via Dockerfile
         browser = await puppeteer.launch({
-            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+            executablePath: '/usr/bin/chromium', 
+            args: [
+                '--no-sandbox', 
+                '--disable-setuid-sandbox', 
+                '--disable-dev-shm-usage',
+                '--disable-gpu'
+            ],
+            headless: "new"
         });
         
         const page = await browser.newPage();
         
-        // Fingir que é um navegador real para não ser bloqueado
+        // Disfarça o navegador para evitar bloqueios de bot
         await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
         
-        // Vai até o site e espera a página carregar completamente
-        await page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: 60000 });
+        // Acessa a URL e espera a página carregar completamente (incluindo a descriptografia do JS)
+        await page.goto(targetUrl, { 
+            waitUntil: 'networkidle2', 
+            timeout: 60000 
+        });
         
-        // Captura o conteúdo da página (o que já foi descriptografado pelo site)
+        // Extrai o texto final da página que já foi processado pelo site
         const content = await page.evaluate(() => {
-            return document.body.innerText; // Pega o texto final da página
+            return document.body.innerText;
         });
 
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
         res.send(content);
     } catch (error) {
-        console.error(error);
+        console.error("Erro detalhado:", error);
         res.status(500).send('Erro ao capturar sinal: ' + error.message);
     } finally {
         if (browser) await browser.close();
@@ -38,4 +49,6 @@ app.get('/get-lista', async (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Espião rodando na porta ${PORT}`));
+app.listen(PORT, () => {
+    console.log(`Espião Saimo rodando na porta ${PORT} com Chromium nativo...`);
+});
