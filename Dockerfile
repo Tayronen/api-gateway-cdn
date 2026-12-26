@@ -1,52 +1,56 @@
-FROM node:20
+const express = require('express');
+const puppeteer = require('puppeteer');
+const cors = require('cors');
+const app = express();
 
-# Instala o Chromium e as dependências essenciais do sistema
-RUN apt-get update && apt-get install -y \
-    chromium \
-    fonts-liberation \
-    libasound2 \
-    libatk-bridge2.0-0 \
-    libatk1.0-0 \
-    libc6 \
-    libcairo2 \
-    libcups2 \
-    libdbus-1-3 \
-    libexpat1 \
-    libfontconfig1 \
-    libgbm1 \
-    libgcc1 \
-    libgconf-2-4 \
-    libgdk-pixbuf2.0-0 \
-    libglib2.0-0 \
-    libgtk-3-0 \
-    libnspr4 \
-    libnss3 \
-    libpango-1.0-0 \
-    libpangocairo-1.0-0 \
-    libstdc++6 \
-    libx11-6 \
-    libx11-xcb1 \
-    libxcb1 \
-    libxcomposite1 \
-    libxcursor1 \
-    libxdamage1 \
-    libxext6 \
-    libxfixes3 \
-    libxi6 \
-    libxrandr2 \
-    libxrender1 \
-    libxtst6 \
-    xdg-utils \
-    --no-install-recommends && rm -rf /var/lib/apt/lists/*
+app.use(cors());
 
-# Configura o Puppeteer para usar o Chromium instalado pelo sistema
-ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
-ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+app.get('/get-lista', async (req, res) => {
+    const targetUrl = req.query.url || 'https://saimo-tv.com.br/home';
+    
+    let browser;
+    try {
+        // Lança o navegador usando o caminho do Chromium instalado via Dockerfile
+        browser = await puppeteer.launch({
+            executablePath: '/usr/bin/chromium', 
+            args: [
+                '--no-sandbox', 
+                '--disable-setuid-sandbox', 
+                '--disable-dev-shm-usage',
+                '--disable-gpu',
+                '--no-zygote',
+                '--single-process'
+            ],
+            headless: "new"
+        });
+        
+        const page = await browser.newPage();
+        
+        // Disfarça o navegador para evitar bloqueios de bot
+        await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+        
+        // Acessa a URL e espera a página carregar completamente
+        await page.goto(targetUrl, { 
+            waitUntil: 'networkidle2', 
+            timeout: 60000 
+        });
+        
+        // Extrai o texto final da página que já foi processado pelo site
+        const content = await page.evaluate(() => {
+            return document.body.innerText;
+        });
 
-WORKDIR /app
-COPY package*.json ./
-RUN npm install
-COPY . .
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.send(content);
+    } catch (error) {
+        console.error("Erro detalhado:", error);
+        res.status(500).send('Erro ao capturar sinal: ' + error.message);
+    } finally {
+        if (browser) await browser.close();
+    }
+});
 
-EXPOSE 3000
-CMD ["node", "index.js"]
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+    console.log(`Espião Saimo rodando na porta ${PORT} com Chromium nativo...`);
+});
