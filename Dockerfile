@@ -1,6 +1,6 @@
 FROM node:20-slim
 
-# Instala o Chromium e as dependências necessárias para rodar no Linux
+# Instala o Chromium e todas as dependências de sistema necessárias para o Puppeteer rodar no Linux
 RUN apt-get update && apt-get install -y \
     chromium \
     fonts-liberation \
@@ -39,14 +39,22 @@ RUN apt-get update && apt-get install -y \
     xdg-utils \
     --no-install-recommends && rm -rf /var/lib/apt/lists/*
 
-# Força o Puppeteer a não baixar o Chrome próprio e usar o do sistema
+# Configura as variáveis de ambiente para o Puppeteer usar o Chromium do sistema
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 
+# Define a pasta de trabalho
 WORKDIR /app
+
+# Copia os arquivos de dependências e instala
 COPY package*.json ./
 RUN npm install
+
+# Copia o restante do código do projeto
 COPY . .
 
+# Expõe a porta que o Render utiliza
 EXPOSE 10000
+
+# Comando para iniciar o servidor
 CMD ["node", "index.js"]
