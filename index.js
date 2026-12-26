@@ -1,37 +1,63 @@
 const express = require('express');
-const axios = require('axios');
+const puppeteer = require('puppeteer');
 const cors = require('cors');
 const app = express();
 
 app.use(cors());
 
+async function getSaimoList(targetUrl) {
+    let browser;
+    try {
+        // Lança o Chrome em modo "headless" (invisível) e com flags para rodar no Render
+        browser = await puppeteer.launch({
+            args: [
+                '--no-sandbox', 
+                '--disable-setuid-sandbox', 
+                '--disable-dev-shm-usage'
+            ],
+            headless: "new"
+        });
+
+        const page = await browser.newPage();
+        
+        // Disfarça o navegador para não ser detectado como robô
+        await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+
+        // 1. Entra na home para pegar os cookies e tokens de sessão
+        await page.goto('https://saimo-tv.com.br/', { waitUntil: 'networkidle2', timeout: 60000 });
+
+        // 2. Agora que temos a sessão, tenta acessar a URL da lista
+        // O Puppeteer vai executar o JS da página e a lista será descriptografada no navegador
+        await page.goto(targetUrl, { waitUntil: 'networkidle2', timeout: 60000 });
+
+        // 3. Extrai todo o conteúdo de texto da página (que já deve estar descriptografado)
+        const content = await page.evaluate(() => {
+            return document.body.innerText;
+        });
+
+        return content;
+    } catch (e) {
+        console.error("Erro no Puppeteer:", e.message);
+        throw e;
+    } finally {
+        if (browser) await browser.close();
+    }
+}
+
 app.get('/get-lista', async (req, res) => {
-  const targetUrl = req.query.url;
-  if (!targetUrl) return res.status(400).send('URL não fornecida');
-  
-  try {
-    const response = await axios.get(targetUrl, {
-        headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/xml',
-            'Accept-Language': 'pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7',
-            'Cache-Control': 'no-cache',
-            'Pragma': 'no-cache'
-        },
-        timeout: 10000, // Espera até 10 segundos
-      responseType: 'text'
-    });
-    
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.send(response.data);
-  } catch (error) {
-    console.error(`Erro ao acessar ${targetUrl}:`, error.message);
-    // Em vez de dar erro 500, ele devolve o erro detalhado para a gente saber o que houve
-    res.status(error.response ? error.response.status : 500).send(`Erro no Gateway: ${error.message}`);
-  }
+    const targetUrl = req.query.url;
+    if (!targetUrl) return res.status(400).send('URL não fornecida');
+
+    try {
+        const data = await getSaimoList(targetUrl);
+        res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+        res.send(data);
+    } catch (error) {
+        res.status(500).send(`Erro no Espião: ${error.message}`);
+    }
 });
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-  console.log(`Gateway Service is running on port ${PORT}...`);
+    console.log(`Espião Saimo rodando na porta ${PORT}...`);
 });
