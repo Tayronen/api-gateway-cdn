@@ -9,8 +9,16 @@ async function scrapeSaimoGeneric(urlPath) {
     let browser;
     try {
         browser = await puppeteer.launch({
-            executablePath: '/usr/bin/chromium', 
-            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+            // Tenta usar o caminho do Docker, se falhar o Puppeteer tenta o padrão
+            executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium', 
+            args: [
+                '--no-sandbox', 
+                '--disable-setuid-sandbox', 
+                '--disable-dev-shm-usage', 
+                '--disable-gpu',
+                '--no-zygote',
+                '--single-process'
+            ],
             headless: "new"
         });
 
@@ -19,7 +27,6 @@ async function scrapeSaimoGeneric(urlPath) {
 
         const capturedFragments = new Set();
 
-        // Captura os links de fragmentos (.pages.dev/c/...) enquanto o site carrega
         page.on('request', request => {
             const url = request.url();
             if (url.includes('mix-canais.pages.dev/c/') || url.includes('mix-filmes.pages.dev/c/')) {
@@ -27,10 +34,8 @@ async function scrapeSaimoGeneric(urlPath) {
             }
         });
 
-        // Entra na página (TV ou Filmes)
         await page.goto(`https://saimo-tv.com.br/${urlPath}`, { waitUntil: 'networkidle2', timeout: 60000 });
 
-        // Rola a página para forçar o carregamento de todos os fragmentos
         await page.evaluate(async () => {
             await new Promise((resolve) => {
                 let totalHeight = 0;
@@ -49,7 +54,6 @@ async function scrapeSaimoGeneric(urlPath) {
 
         await new Promise(r => setTimeout(r, 3000));
 
-        // Baixa cada fragmento e monta a lista final
         let fullList = "";
         for (let fragmentUrl of capturedFragments) {
             try {
@@ -93,5 +97,5 @@ app.get('/get-filmes', async (req, res) => {
 
 const PORT = process.env.PORT || 10000;
 app.listen(PORT, () => {
-    console.log(`Espião Saimo v3 (TV & Filmes) rodando na porta ${PORT}...`);
+    console.log(`Espião Saimo v3.1 rodando na porta ${PORT}...`);
 });
