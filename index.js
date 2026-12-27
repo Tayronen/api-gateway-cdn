@@ -5,7 +5,6 @@ const app = express();
 
 app.use(cors());
 
-// Função para quebrar a criptografia da Saimo
 function descriptografarSaimo(texto) {
     try {
         if (!texto || !texto.includes('---')) return texto;
@@ -22,31 +21,55 @@ async function scrapeSaimoGeneric(urlPath) {
     try {
         browser = await puppeteer.launch({
             executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium', 
-            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+            args: [
+                '--no-sandbox', 
+                '--disable-setuid-sandbox', 
+                '--disable-dev-shm-usage', 
+                '--disable-gpu',
+                '--disable-blink-features=AutomationControlled' // Remove a marca de que é um robô
+            ],
             headless: "new"
         });
 
         const page = await browser.newPage();
-        await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
+        
+        // Simula um celular Android real para enganar o site
+        await page.setUserAgent('Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36');
+        await page.setViewport({ width: 360, height: 800 });
 
         const capturedFragments = new Set();
+        
+        // Captura qualquer requisição que pareça ser de lista
         page.on('request', request => {
             const url = request.url();
-            if (url.includes('pages.dev/c/')) capturedFragments.add(url);
+            if (url.includes('.pages.dev/c/') || url.includes('mix-canais') || url.includes('mix-filmes')) {
+                capturedFragments.add(url);
+            }
         });
 
-        await page.goto(`https://saimo-tv.com.br/${urlPath}`, { waitUntil: 'networkidle2', timeout: 60000 });
+        // 1. Tenta entrar no site
+        await page.goto(`https://saimo-tv.com.br/${urlPath}`, { 
+            waitUntil: 'networkidle2', 
+            timeout: 90000 
+        });
 
+        // 2. Simula interações humanas para "acordar" a lista
         await page.evaluate(async () => {
             await new Promise((resolve) => {
-                let totalHeight = 0, distance = 200;
+                let totalHeight = 0, distance = 300;
                 let timer = setInterval(() => {
                     window.scrollBy(0, distance);
                     totalHeight += distance;
-                    if (totalHeight >= document.body.scrollHeight) { clearInterval(timer); resolve(); }
-                }, 100);
+                    if (totalHeight >= document.body.scrollHeight) { 
+                        clearInterval(timer); 
+                        resolve(); 
+                    }
+                }, 2}, 200);
             });
         });
+
+        // Espera extra para garantir que requisições assíncronas terminem
+        await new Promise(r => setTimeout(r, 5000));
 
         let fullList = "";
         for (let fragmentUrl of capturedFragments) {
