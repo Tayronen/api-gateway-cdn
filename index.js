@@ -1,9 +1,12 @@
 const express = require('express');
 const puppeteer = require('puppeteer');
 const cors = require('cors');
+const fs = require('fs');
 const app = express();
-
 app.use(cors());
+
+const CACHE_FILE = './cache_lista.txt';
+const CACHE_TIME = 60 * 60 * 1000; // 1 hora
 
 function descriptografarSaimo(texto) {
     try {
@@ -11,99 +14,68 @@ function descriptografarSaimo(texto) {
         const base64Part = texto.split('---')[1] || texto;
         const decoded = Buffer.from(base64Part, 'base64').toString('utf-8');
         return decoded.split('').reverse().join('');
-    } catch (e) {
-        return texto;
-    }
+    } catch (e) { return texto; }
 }
 
-async function scrapeSaimoGeneric(urlPath) {
+async function captureSaimo(path) {
     let browser;
     try {
         browser = await puppeteer.launch({
-            executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium', 
-            args: [
-                '--no-sandbox', 
-                '--disable-setuid-sandbox', 
-                '--disable-dev-shm-usage', 
-                '--disable-gpu',
-                '--disable-blink-features=AutomationControlled' // Remove a marca de que é um robô
-            ],
+            executablePath: process.env.PUPPETEER_EXECUTABLE_PATH || '/usr/bin/chromium',
+            args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-blink-features=AutomationControlled'],
             headless: "new"
         });
-
         const page = await browser.newPage();
-        
-        // Simula um celular Android real para enganar o site
-        await page.setUserAgent('Mozilla/5.0 (Linux; Android 13; SM-S901B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36');
-        await page.setViewport({ width: 360, height: 800 });
+        await page.setUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36');
 
-        const capturedFragments = new Set();
-        
-        // Captura qualquer requisição que pareça ser de lista
+        // Bloqueia imagens e CSS para carregar instantaneamente
+        await page.setRequestInterception(true);
         page.on('request', request => {
-            const url = request.url();
-            if (url.includes('.pages.dev/c/') || url.includes('mix-canais') || url.includes('mix-filmes')) {
-                capturedFragments.add(url);
-            }
+            if (['image', 'stylesheet', 'font'].includes(request.resourceType())) request.abort();
+            else request.continue();
         });
 
-        // 1. Tenta entrar no site
-        await page.goto(`https://saimo-tv.com.br/${urlPath}`, { 
-            waitUntil: 'networkidle2', 
-            timeout: 90000 
+        const links = new Set();
+        page.on('request', req => {
+            const url = req.url();
+            if (url.includes('.pages.dev/c/') || url.includes('mix-canais')) links.add(url);
         });
 
-        // 2. Simula interações humanas para "acordar" a lista
-        await page.evaluate(async () => {
-            await new Promise((resolve) => {
-                let totalHeight = 0, distance = 300;
-                let timer = setInterval(() => {
-                    window.scrollBy(0, distance);
-                    totalHeight += distance;
-                    if (totalHeight >= document.body.scrollHeight) { 
-                        clearInterval(timer); 
-                        resolve(); 
-                    }
-                }, 2}, 200);
-            });
-        });
+        await page.goto(`https://saimo-tv.com.br/${path}`, { waitUntil: 'networkidle2', timeout: 60000 });
+        await page.evaluate(() => window.scrollBy(0, 500));
+        await new Promise(r => setTimeout(r, 3000));
 
-        // Espera extra para garantir que requisições assíncronas terminem
-        await new Promise(r => setTimeout(r, 5000));
-
-        let fullList = "";
-        for (let fragmentUrl of capturedFragments) {
-            try {
-                const response = await page.goto(fragmentUrl);
-                const text = await response.text();
-                fullList += descriptografarSaimo(text) + "\n";
-            } catch (e) {}
+        let finalData = "";
+        for (let link of links) {
+            const res = await page.goto(link);
+            const text = await res.text();
+            finalData += descriptografarSaimo(text) + "\n";
         }
-        return fullList || "Nenhum dado capturado.";
-    } catch (e) {
-        throw e;
-    } finally {
-        if (browser) await browser.close();
-    }
+        return finalData || "Nenhum dado capturado.";
+    } finally { if (browser) await browser.close(); }
 }
 
 app.get('/get-lista', async (req, res) => {
     try {
-        const data = await scrapeSaimoGeneric('tv');
+        // Verifica se existe cache válido
+        if (fs.existsSync(CACHE_FILE)) {
+            const stats = fs.statSync(CACHE_FILE);
+            if (Date.now() - stats.mtimeMs < CACHE_TIME) {
+                return res.send(fs.readFileSync(CACHE_FILE, 'utf8'));
+            }
+        }
+        // Se não tem cache, captura e salva
+        const data = await captureSaimo('tv');
+        fs.writeFileSync(CACHE_FILE, data);
         res.send(data);
-    } catch (error) {
-        res.status(500).send(`Erro: ${error.message}`);
-    }
+    } catch (e) { res.status(500).send(e.message); }
 });
 
 app.get('/get-filmes', async (req, res) => {
     try {
-        const data = await scrapeSaimoGeneric('filmes');
+        const data = await captureSaimo('filmes');
         res.send(data);
-    } catch (error) {
-        res.status(500).send(`Erro: ${error.message}`);
-    }
+    } catch (e) { res.status(500).send(e.message); }
 });
 
-const PORT = process.env.PORT || 10000;
-app.listen(PORT, () => console.log(`Saimo Gateway Live on port ${PORT}`));
+app.listen(10000, () => console.log("Server Ready with Cache"));
